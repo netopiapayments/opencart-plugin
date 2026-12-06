@@ -5,8 +5,13 @@
 </div>
 
 <script type="text/javascript"><!--
-$('#button-confirm').on('click', function () {
+var netopiaInFlight = false;
+$('#button-confirm').off('click.netopia').on('click.netopia', function () {
+    if (netopiaInFlight) return;
+    netopiaInFlight = true;
     var element = this;
+    var redirecting = false;
+    $(element).prop('disabled', true);
     $.ajax({
         url: 'index.php?route=extension/mobilpay/payment/mobilpay.confirm&language={{ language }}',
         dataType: 'json',
@@ -14,25 +19,27 @@ $('#button-confirm').on('click', function () {
             $(element).button('loading');
         },
         complete: function () {
-            $(element).button('reset');
+            if (!redirecting) {
+                netopiaInFlight = false;
+                $(element).prop('disabled', false).button('reset');
+            }
         },
         success: function (json) {
-          
-        console.log(json.paymentResult);
-
-        if (json.paymentResult.status == 0) {
+            if (json['error']) {
+                $('#alert').prepend('<div class="alert alert-danger alert-dismissible"><i class="fa-solid fa-circle-exclamation"></i> ' + json['error'] + ' <button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>');
+                return;
+            }
+            if (!json.paymentResult) {
+                $('#alert').prepend('<div class="alert alert-danger alert-dismissible"><i class="fa-solid fa-circle-exclamation"></i> Error initiating payment. <button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>');
+                return;
+            }
+            if (json.paymentResult.status == 0) {
                 $('#alert').prepend('<div class="alert alert-danger alert-dismissible"><i class="fa-solid fa-circle-exclamation"></i> ' + json.paymentResult.msg + ' <button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>');
-            } else if (json.paymentResult.status == 1){
-                // Redirect to Payment page
-                if (json.paymentResult.url) {
-                    if (json.redirect_external) {
-                        window.location.href = json.paymentResult.url;
-                    } else {
-                        // Redirect Intern
-                        //location = json.paymentResult.url;
-                    }
+            } else if (json.paymentResult.status == 1) {
+                if (json.paymentResult.url && json.redirect_external) {
+                    redirecting = true;
+                    window.location.href = json.paymentResult.url;
                 }
-
                 $('#alert').prepend('<div class="alert alert-info alert-dismissible"><i class="fa-solid fa-credit-card"></i> ' + json.paymentResult.msg + ' <button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>');
             } else {
                 $('#alert').prepend('<div class="alert alert-danger alert-dismissible"><i class="fa-solid fa-circle-exclamation"></i> ' + json.paymentResult.msg + ' <button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>');

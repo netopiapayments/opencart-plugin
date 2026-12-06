@@ -136,39 +136,40 @@ class IPN extends Request{
         * Just in case we set the default algorithm
         * Default alg is RS512
         */
-        if(!isset($this->alg) || $this->alg==null){
+        if (!isset($this->alg) || $this->alg == null) {
             throw new \Exception('IDS_Service_IpnController__INVALID_JWT_ALG');
-            exit;
         }
-        $jwtAlgorithm = !is_null($jwtHeader->alg) ? $jwtHeader->alg : $this->alg ; // ???? May need to Compare with Verification-token header // Ask Alex
+        $jwtAlgorithm = $this->alg;
 
-        
+        $objIpn = null;
         try {
-            JWT::$timestamp = time() * 1000; 
-        
-           /**
-            * Decode from JWT
-            */
-            $objJwt = JWT::decode($verificationToken, $publicKey, array($jwtAlgorithm));
-        
-            if(strcmp($objJwt->iss, 'NETOPIA Payments') != 0)
-                {
-                throw new \Exception('IDS_Service_IpnController__E_VERIFICATION_FAILED_GENERAL');
-                exit;
-                }
-            
+            JWT::$timestamp = time() * 1000;
+
             /**
-             * check active posSignature 
-             * check if is in set of signature too
+             * Decode from JWT
              */
-            if(empty($objJwt->aud) || current($objJwt->aud) != $this->activeKey){
-                throw new \Exception('IDS_Service_IpnController__INVALID_SIGNATURE'.print_r($objJwt->aud, true).'__'.$this->activeKey);
-                exit;
+            $objJwt = JWT::decode($verificationToken, $publicKey, array($jwtAlgorithm));
+
+            if (strcmp($objJwt->iss, 'NETOPIA Payments') != 0) {
+                throw new \Exception('IDS_Service_IpnController__E_VERIFICATION_FAILED_GENERAL');
             }
-        
-            if(!in_array(current($objJwt->aud), $this->posSignatureSet,true)) {
+
+            /**
+             * Check active posSignature (handle aud as string or array per RFC 7519 for PHP 8+)
+             */
+            $audList = [];
+            if (is_string($objJwt->aud ?? null) && $objJwt->aud !== '') {
+                $audList = [$objJwt->aud];
+            } elseif (is_array($objJwt->aud ?? null)) {
+                $audList = array_values(array_filter($objJwt->aud, 'is_string'));
+            }
+
+            if (empty($audList) || !in_array($this->activeKey, $audList, true)) {
+                throw new \Exception('IDS_Service_IpnController__INVALID_SIGNATURE' . print_r($objJwt->aud ?? null, true) . '__' . $this->activeKey);
+            }
+
+            if (!in_array($this->activeKey, $this->posSignatureSet, true)) {
                 throw new \Exception('IDS_Service_IpnController__INVALID_SIGNATURE_SET');
-                exit;
             }
             
             if(!isset($this->hashMethod) || $this->hashMethod==null){
@@ -411,46 +412,44 @@ class IPN extends Request{
                 $outputData['errorMessage']	= "Unknown. ".$ipnMsg;
                 }
             
-            } catch(\Exception $e)
-            {
-                $outputData['errorType']	= self::ERROR_TYPE_PERMANENT;
-                $outputData['errorCode']	= ($e->getCode() != 0) ? $e->getCode() : self::E_VERIFICATION_FAILED_GENERAL;
-                $outputData['errorMessage']	= $e->getMessage();
-            }
+        } catch (\Throwable $e) {
+            $outputData['errorType']    = self::ERROR_TYPE_PERMANENT;
+            $outputData['errorCode']    = ($e->getCode() != 0) ? $e->getCode() : self::E_VERIFICATION_FAILED_GENERAL;
+            $outputData['errorMessage'] = $e->getMessage();
+        }
 
-            /**
-             * Raw Data recived from NETOPIA IPN
-             * To use some of them for another scope
-             */
-            $outputData['rawData']['orderID'] = $objIpn->order->orderID;
-            $outputData['rawData']['ntpID'] = $objIpn->payment->ntpID;
+        /**
+         * Raw Data received from NETOPIA IPN
+         */
+        $outputData['rawData']['orderID'] = $objIpn->order->orderID ?? '';
+        $outputData['rawData']['ntpID']   = $objIpn->payment->ntpID ?? '';
 
         return $outputData;
     }
 
     /**
-    *  Fetch all HTTP request headers
-    */
+     * Fetch all HTTP request headers
+     */
     public function getApacheHeader() {
-        $aHeaders = apache_request_headers(); // May be in some host is closed / Maybe not working on NGINX
-        // $aHeaders = file_get_contents('php://input');
+        $aHeaders = function_exists('apache_request_headers') ? apache_request_headers() : [];
+        if (!is_array($aHeaders)) {
+            $aHeaders = [];
+        }
+        if ($this->getVerificationToken($aHeaders) === null && !empty($_SERVER['HTTP_VERIFICATION_TOKEN'])) {
+            $aHeaders['Verification-token'] = $_SERVER['HTTP_VERIFICATION_TOKEN'];
+        }
         return $aHeaders;
     }
 
     /**
-    * if header exist in HTTP request
-    * and is a valid header
-    * @return bool 
-    */
+     * Check if Verification-token header exists (case-insensitive)
+     * @return bool
+     */
     public function validHeader($httpHeader) {
-        if(!is_array($httpHeader)){
+        if (!is_array($httpHeader)) {
             return false;
-        } else {
-            if(!array_key_exists('Verification-token', $httpHeader)){
-                return false;
-            }
         }
-        return true;
+        return $this->getVerificationToken($httpHeader) !== null;
     }
 
     /**
